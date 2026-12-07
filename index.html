@@ -196,19 +196,55 @@
     function playAudioFile(src) {
       return new Promise((resolve) => {
         const audio = new Audio(src);
-        audio.onended = () => resolve();
-        audio.onerror = () => resolve();
+        let settled = false;
+        const done = (played) => {
+          if (!settled) {
+            settled = true;
+            resolve(played);
+          }
+        };
+        audio.onended = () => done(true);
+        audio.onerror = () => done(false);
         const playPromise = audio.play();
         if (playPromise !== undefined) {
-          playPromise.catch(() => resolve());
+          playPromise.then(() => {}).catch(() => done(false));
+        }
+      });
+    }
+
+    function speakWithTTS(text) {
+      return new Promise((resolve) => {
+        if (!('speechSynthesis' in window)) {
+          resolve();
+          return;
+        }
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(text);
+          const voices = window.speechSynthesis.getVoices();
+          const amVoice = voices.find(v => v.lang && v.lang.toLowerCase().startsWith('am'));
+          utter.lang = amVoice ? amVoice.lang : 'am-ET';
+          if (amVoice) utter.voice = amVoice;
+          utter.rate = 0.95;
+          utter.onend = () => resolve();
+          utter.onerror = () => resolve();
+          window.speechSynthesis.speak(utter);
+          setTimeout(resolve, 2500);
+        } catch (e) {
+          resolve();
         }
       });
     }
 
     async function speakAmharic(letterInfo, num) {
       if (!voiceEnabled) return;
-      await playAudioFile(`${audioBasePath}${letterInfo.file}`);
-      await playAudioFile(`${audioBasePath}${num}.mp3`);
+
+      const playedLetter = await playAudioFile(`${audioBasePath}${letterInfo.file}`);
+      const playedNum = await playAudioFile(`${audioBasePath}${num}.mp3`);
+
+      if (!playedLetter || !playedNum) {
+        await speakWithTTS(`${letterInfo.text} ${num}`);
+      }
     }
 
     function callNumber() {
@@ -220,6 +256,7 @@
         stopAutoCall();
         statusEl.innerText = 'ሁሉም 75 ቁጥሮች ወጥተዋል! አዲስ ጨዋታ ጀምር።';
         statusEl.style.color = '#f5b942';
+        speakWithTTS('ሁሉም 75 ቁጥሮች ወጥተዋል');
         return;
       }
 
@@ -258,12 +295,18 @@
 
     function toggleVoice() {
       voiceEnabled = !voiceEnabled;
+      if (!voiceEnabled && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
       const btn = document.getElementById('voiceBtn');
       btn.innerText = voiceEnabled ? '🔊 ድምፅ (አማርኛ)' : '🔇 ድምፅ ጠፍቷል';
     }
 
     function resetGame() {
       stopAutoCall();
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
       availableNumbers = Array.from({ length: 75 }, (_, i) => i + 1);
       calledList = [];
       document.getElementById('currentCall').innerText = '--';
@@ -365,9 +408,11 @@
         stopAutoCall();
         statusEl.innerText = '🎉 እንኳን ደስ አለህ! BINGO አሸንፈሃል!';
         statusEl.style.color = '#2ecc71';
+        speakWithTTS('እንኳን ደስ አለህ! ቢንጎ አሸንፈሃል!');
       } else {
         statusEl.innerText = '❌ ገና 5 በመስመር አልሞላም!';
         statusEl.style.color = '#ff6b6b';
+        speakWithTTS('ገና አልሞላም');
       }
     }
 
